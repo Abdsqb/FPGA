@@ -131,13 +131,55 @@ let%expect_test "300 random updates: every frame matches, sequence wraps at 255"
     (String.concat ", " (List.map (fun k -> string_of_int (List.nth decoded k).seq) [ 255; 256; 257 ]));
   [%expect {| 300 frames; all match Frame.encode: true; seq of frames 255, 256, 257: 255, 0, 1 |}]
 
-let%expect_test "an update while busy is ignored (stage 2); the frame in flight is intact" =
+(* Frames as sent, without sync/seq, for comparing with updates. *)
+let payload (f : F.t) = { f with seq = 0 }
+let sent_frames line =
+  List.map (fun b -> Result.get_ok (F.decode b)) (frames_of_bytes (bytes_of_line ~cycles_per_bit:2 line))
+
+let%expect_test "an update while busy is sent right after the current frame" =
   let second = { example with bid = Some (1, 1); latency = 99 } in
   let line, _ = run [ 0, example; 100, second ] in
-  let frames = frames_of_bytes (bytes_of_line ~cycles_per_bit:2 line) in
-  Printf.printf "%d frame(s) sent; it is the first update: %b\n" (List.length frames)
-    (frames = [ F.encode example ]);
-  [%expect {| 1 frame(s) sent; it is the first update: true |}]
+  let frames = sent_frames line in
+  Printf.printf "%d frames; first = first update: %b; second = second update: %b; seqs: %s\n"
+    (List.length frames)
+    (payload (List.nth frames 0) = payload example)
+    (payload (List.nth frames 1) = payload second)
+    (String.concat ", " (List.map (fun (f : F.t) -> string_of_int f.seq) frames));
+  [%expect {| 2 frames; first = first update: true; second = second update: true; seqs: 0, 1 |}]
+
+let%expect_test "several updates while busy: only the newest is sent" =
+  let u k = { example with bid = Some (999_900 - k, 300 + k); latency = k } in
+  let line, _ = run [ 0, u 0; 50, u 1; 100, u 2; 150, u 3; 200, u 4 ] in
+  let frames = sent_frames line in
+  Printf.printf "5 updates, %d frames sent: latencies %s (updates 1-3 replaced by 4)\n"
+    (List.length frames)
+    (String.concat ", " (List.map (fun (f : F.t) -> string_of_int f.latency) frames));
+  [%expect {| 5 updates, 2 frames sent: latencies 0, 4 (updates 1-3 replaced by 4) |}]
+
+let%expect_test "a burst faster than the UART: the PC always ends on the latest state" =
+  let rng = Random.State.make [| 31 |] in
+  (* 1,000 updates, one every 50 cycles; a frame takes 420 here. *)
+  let updates =
+    List.init 1000 (fun k ->
+      k * 50,
+      { F.seq = 0
+      ; bid = Some (Random.State.int rng 0x3FFF_FFFF, 1 + Random.State.int rng 1000)
+      ; ask = (if Random.State.bool rng then None else Some (Random.State.int rng 0x3FFF_FFFF, 1 + Random.State.int rng 1000))
+      ; latency = k })
+  in
+  let line, _ = run updates in
+  let frames = sent_frames line in
+  let latencies = List.map (fun (f : F.t) -> f.latency) frames in
+  (* Every frame must be one of the updates (latency = its index), in order,
+     with its fields intact, and the last update must be the last frame. *)
+  let intact =
+    List.for_all (fun (f : F.t) -> payload f = payload (snd (List.nth updates f.latency))) frames
+  in
+  let in_order = List.sort_uniq compare latencies = latencies in
+  let seqs_ok = List.for_all2 (fun (f : F.t) k -> f.seq = k land 0xFF) frames (List.init (List.length frames) Fun.id) in
+  Printf.printf "%d frames for 1,000 updates; each intact: %b; in order: %b; seq 0,1,2...: %b; last frame = last update: %b\n"
+    (List.length frames) intact in_order seqs_ok (List.nth latencies (List.length latencies - 1) = 999);
+  [%expect {| 120 frames for 1,000 updates; each intact: true; in order: true; seq 0,1,2...: true; last frame = last update: true |}]
 
 (* Each byte is 10 bits x 868 cycles, plus 1 cycle before the next byte
    starts (the stop bit runs 10 ns long, which receivers accept): 20 x 8,681

@@ -35,7 +35,7 @@ whole design.
 | `bin/` | `gen_feed`: writes the feed files every stage uses | Done |
 | `hw/test/` | Parser/model regression and hardware learning examples; full hardware-book comparison planned | Parser tests available; book comparison next |
 | `tools/` | `replay`: sends MoldUDP64 packets over UDP at a chosen rate, for testing the board | Week 2: done; default port/address to confirm with Enes |
-| `board/uart/` | UART transmitter (115,200 baud), moved from EE in week 2 | Week 2: byte sender done; 20-byte frame waits on the frame layout |
+| `board/uart/` | UART transmitter (115,200 baud): byte sender, 20-byte best bid/ask frame (layout from Enes, Nov 25), keeps only the newest frame while busy | Done; takes Spec v1's order-book outputs |
 | `.github/workflows/` | CI: builds and tests every push and pull request | Done |
 | `README.md`, `dune-project`, `feed_handler.opam.locked` | Setup guide, project settings, pinned library versions | Done |
 
@@ -96,7 +96,7 @@ test/               expect tests + randomized tests for model/
 hw/                 Hardcaml counter, Always example, ITCH parser + MoldUDP64 deframer; book later
 hw/test/            hardware simulations and the testbench
 board/              board bring-up: Ethernet, clocks, constraints, Vivado
-board/uart/         UART transmitter, 115,200 baud (CS)
+board/uart/         UART: byte sender, 20-byte frame layout + sender (CS)
 tools/              replay: send MoldUDP64 packets over UDP (CS)
 bin/gen_feed.ml     writes a feed file used by every stage
 dune-project        project settings and dependencies
